@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Toaster, toast } from "sonner";
-import { Users, Search, SlidersHorizontal } from "lucide-react";
+import { Users, Search, SlidersHorizontal, Settings } from "lucide-react";
 
 import { ContactDetail } from "./components/ContactDetail";
 import { ContactForm } from "./components/ContactForm";
@@ -8,7 +8,9 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { HomeTab } from "./components/HomeTab";
 import { SearchTab } from "./components/SearchTab";
 import { ActionsTab } from "./components/ActionsTab";
+import { SettingsTab, AppSettings, DEFAULT_SETTINGS, TEXT_SIZE_PX } from "./components/SettingsTab";
 import { Contact, INITIAL_CONTACTS } from "./types";
+import { playSuccess, playDelete, playClick } from "./sounds";
 
 // ─── Viewport hook ────────────────────────────────────────────────────────────
 
@@ -22,29 +24,51 @@ function useViewport() {
     window.addEventListener("resize", handler);
     return () => window.removeEventListener("resize", handler);
   }, []);
-  const isTablet = vp.width >= 768;
-  const isLandscape = vp.width > vp.height;
-  return { ...vp, isTablet, isLandscape };
+  return { ...vp, isTablet: vp.width >= 768 };
+}
+
+// ─── Settings persistence ─────────────────────────────────────────────────────
+
+const SETTINGS_KEY = "roi-a11y-settings";
+
+function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch { /* ignore */ }
+  return DEFAULT_SETTINGS;
+}
+
+function saveSettings(s: AppSettings) {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* ignore */ }
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type Tab = "home" | "search" | "actions";
+type Tab = "home" | "search" | "actions" | "settings";
 type TabletPanel = "empty" | "detail" | "form";
 
 // ─── Shared nav items ─────────────────────────────────────────────────────────
 
 const NAV_ITEMS: { id: Tab; label: string; Icon: typeof Users }[] = [
-  { id: "home", label: "Directory", Icon: Users },
-  { id: "search", label: "Search", Icon: Search },
-  { id: "actions", label: "Actions", Icon: SlidersHorizontal },
+  { id: "home",     label: "Directory", Icon: Users },
+  { id: "search",   label: "Search",    Icon: Search },
+  { id: "actions",  label: "Actions",   Icon: SlidersHorizontal },
+  { id: "settings", label: "Settings",  Icon: Settings },
 ];
+
+const SIDE_NAV_LABELS: Record<Tab, string> = {
+  home: "Dir.",
+  search: "Search",
+  actions: "Act.",
+  settings: "Set.",
+};
 
 // ─── Mobile bottom nav ────────────────────────────────────────────────────────
 
-function BottomNav({ active, onChange }: { active: Tab; onChange: (tab: Tab) => void }) {
+function BottomNav({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {
   return (
-    <div className="flex-shrink-0 bg-white border-t border-[rgba(184,33,58,0.1)]">
+    <div className="flex-shrink-0 bg-white border-t border-[rgba(184,33,58,0.1)]" role="navigation" aria-label="Main navigation">
       <div className="flex items-stretch">
         {NAV_ITEMS.map(({ id, label, Icon }) => {
           const isActive = active === id;
@@ -52,16 +76,14 @@ function BottomNav({ active, onChange }: { active: Tab; onChange: (tab: Tab) => 
             <button
               key={id}
               onClick={() => onChange(id)}
+              aria-label={label}
+              aria-current={isActive ? "page" : undefined}
               className="flex-1 flex flex-col items-center justify-center gap-1 py-3 active:opacity-70 transition-opacity"
             >
               <div className={`p-1.5 rounded-xl transition-colors ${isActive ? "bg-[#fdf0f2]" : ""}`}>
-                <Icon
-                  size={21}
-                  className={`transition-colors ${isActive ? "text-[#b8213a]" : "text-[#d4a0aa]"}`}
-                  strokeWidth={isActive ? 2.5 : 1.5}
-                />
+                <Icon size={20} className={`transition-colors ${isActive ? "text-[#b8213a]" : "text-[#d4a0aa]"}`} strokeWidth={isActive ? 2.5 : 1.5} />
               </div>
-              <span className={`text-[10px] font-semibold tracking-wide transition-colors ${isActive ? "text-[#b8213a]" : "text-[#d4a0aa]"}`}>
+              <span className={`text-[9px] font-semibold tracking-wide transition-colors ${isActive ? "text-[#b8213a]" : "text-[#d4a0aa]"}`}>
                 {label}
               </span>
             </button>
@@ -74,11 +96,17 @@ function BottomNav({ active, onChange }: { active: Tab; onChange: (tab: Tab) => 
 
 // ─── Tablet side nav ──────────────────────────────────────────────────────────
 
-function SideNav({ active, onChange }: { active: Tab; onChange: (tab: Tab) => void }) {
+function SideNav({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {
   return (
-    <div className="w-[70px] bg-[#1a0a0d] flex flex-col items-center py-5 gap-1 flex-shrink-0">
-      {/* Logo mark */}
-      <div className="w-10 h-10 rounded-xl bg-[#b8213a] flex items-center justify-center mb-5 flex-shrink-0">
+    <nav
+      className="w-[70px] bg-[#1a0a0d] flex flex-col items-center py-5 gap-1 flex-shrink-0"
+      aria-label="Main navigation"
+    >
+      {/* Logo */}
+      <div
+        className="w-10 h-10 rounded-xl bg-[#b8213a] flex items-center justify-center mb-5 flex-shrink-0"
+        aria-hidden="true"
+      >
         <span className="text-white font-black text-[17px] tracking-tight">R</span>
       </div>
 
@@ -89,24 +117,20 @@ function SideNav({ active, onChange }: { active: Tab; onChange: (tab: Tab) => vo
             key={id}
             onClick={() => onChange(id)}
             title={label}
+            aria-label={label}
+            aria-current={isActive ? "page" : undefined}
             className={`w-12 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
-              isActive
-                ? "bg-[#b8213a]"
-                : "hover:bg-[rgba(255,255,255,0.08)] active:bg-[rgba(255,255,255,0.14)]"
+              isActive ? "bg-[#b8213a]" : "hover:bg-[rgba(255,255,255,0.08)] active:bg-[rgba(255,255,255,0.14)]"
             }`}
           >
-            <Icon
-              size={19}
-              className="text-white"
-              strokeWidth={isActive ? 2.5 : 1.5}
-            />
+            <Icon size={19} className="text-white" strokeWidth={isActive ? 2.5 : 1.5} />
             <span className="text-[9px] font-semibold text-[rgba(255,255,255,0.65)] tracking-wide leading-none mt-0.5">
-              {{ home: "Dir.", search: "Search", actions: "Act." }[id]}
+              {SIDE_NAV_LABELS[id]}
             </span>
           </button>
         );
       })}
-    </div>
+    </nav>
   );
 }
 
@@ -114,8 +138,8 @@ function SideNav({ active, onChange }: { active: Tab; onChange: (tab: Tab) => vo
 
 function TabletEmptyState() {
   return (
-    <div className="flex flex-col items-center justify-center h-full gap-4 text-center px-8">
-      <div className="w-20 h-20 rounded-full bg-[#fdf0f2] flex items-center justify-center">
+    <div className="flex flex-col items-center justify-center h-full gap-4 text-center px-8" role="status">
+      <div className="w-20 h-20 rounded-full bg-[#fdf0f2] flex items-center justify-center" aria-hidden="true">
         <Users size={32} className="text-[#d4a0aa]" />
       </div>
       <div>
@@ -134,14 +158,35 @@ function TabletEmptyState() {
 export default function App() {
   const { isTablet } = useViewport();
 
-  const [contacts, setContacts] = useState<Contact[]>(INITIAL_CONTACTS);
+  // ── Accessibility settings ─────────────────────────────────────────────────
+  const [settings, setSettings] = useState<AppSettings>(loadSettings);
 
-  // Shared: selected contact persists across all tabs on both layouts
+  const updateSettings = (next: AppSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  };
+
+  // Helper: play a sound only when sound effects are enabled
+  const sfx = {
+    success: () => { if (settings.soundEnabled) playSuccess(); },
+    delete:  () => { if (settings.soundEnabled) playDelete(); },
+    click:   () => { if (settings.soundEnabled) playClick(); },
+  };
+
+  // CSS applied to the outermost wrapper — drives font size + brightness
+  const a11yStyle: React.CSSProperties = {
+    "--font-size": TEXT_SIZE_PX[settings.textSize],
+    filter: `brightness(${settings.brightness / 100})`,
+    fontFamily: '"DM Sans", system-ui, sans-serif',
+  } as React.CSSProperties;
+
+  // ── Contacts ───────────────────────────────────────────────────────────────
+  const [contacts, setContacts] = useState<Contact[]>(INITIAL_CONTACTS);
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Contact | null>(null);
 
   // ── Mobile state ───────────────────────────────────────────────────────────
-  const [mobileTab, setTab] = useState<Tab>("home");
+  const [mobileTab, setMobileTab] = useState<Tab>("home");
   const [showDetail, setShowDetail] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [formContact, setFormContact] = useState<Contact | null>(null);
@@ -151,45 +196,33 @@ export default function App() {
   const [tabletPanel, setTabletPanel] = useState<TabletPanel>("empty");
   const [tabletFormContact, setTabletFormContact] = useState<Contact | null>(null);
 
-  // ── Handlers (shared) ──────────────────────────────────────────────────────
+  // ── Shared handlers ────────────────────────────────────────────────────────
 
   const handleSelectContact = (contact: Contact) => {
+    sfx.click();
     setSelectedContact(contact);
-    if (isTablet) {
-      setTabletPanel("detail");
-    } else {
-      setShowDetail(true);
-      setShowForm(false);
-    }
+    if (isTablet) setTabletPanel("detail");
+    else { setShowDetail(true); setShowForm(false); }
   };
 
   const handleAddContact = () => {
-    if (isTablet) {
-      setTabletFormContact(null);
-      setTabletPanel("form");
-    } else {
-      setFormContact(null);
-      setShowForm(true);
-      setShowDetail(false);
-    }
+    sfx.click();
+    if (isTablet) { setTabletFormContact(null); setTabletPanel("form"); }
+    else { setFormContact(null); setShowForm(true); setShowDetail(false); }
   };
 
   const handleEditContact = (contact: Contact) => {
-    if (isTablet) {
-      setTabletFormContact(contact);
-      setTabletPanel("form");
-    } else {
-      setFormContact(contact);
-      setShowForm(true);
-      setShowDetail(false);
-    }
+    sfx.click();
+    if (isTablet) { setTabletFormContact(contact); setTabletPanel("form"); }
+    else { setFormContact(contact); setShowForm(true); setShowDetail(false); }
   };
 
   const handleSave = (data: Omit<Contact, "id"> & { id?: number }) => {
     if (data.id !== undefined) {
-      const updated: Contact = { ...(data as Contact) };
+      const updated = data as Contact;
       setContacts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
       setSelectedContact(updated);
+      sfx.success();
       toast.success(`${updated.name}'s profile has been updated.`, {
         description: "Changes have been saved to the directory.",
       });
@@ -200,6 +233,7 @@ export default function App() {
       const newContact: Contact = { ...data, id: newId };
       setContacts((prev) => [...prev, newContact]);
       setSelectedContact(newContact);
+      sfx.success();
       toast.success(`${newContact.name} has been added.`, {
         description: "New staff member is now in the directory.",
       });
@@ -209,6 +243,7 @@ export default function App() {
   };
 
   const handleDeleteRequest = (contact: Contact) => {
+    sfx.click();
     setDeleteTarget(contact);
   };
 
@@ -218,14 +253,16 @@ export default function App() {
     setContacts((prev) => prev.filter((c) => c.id !== deleteTarget.id));
     setDeleteTarget(null);
     setSelectedContact(null);
+    sfx.delete();
     toast.success(`${name} has been removed.`, {
       description: "The contact has been deleted from the directory.",
     });
-    if (isTablet) { setTabletPanel("empty"); }
+    if (isTablet) setTabletPanel("empty");
     else { setShowDetail(false); setShowForm(false); }
   };
 
   const handleCancelForm = () => {
+    sfx.click();
     if (isTablet) {
       if (selectedContact) setTabletPanel("detail");
       else setTabletPanel("empty");
@@ -236,36 +273,29 @@ export default function App() {
   };
 
   const handleTabChange = (tab: Tab) => {
-    setTab(tab);
+    sfx.click();
+    setMobileTab(tab);
     setShowDetail(false);
     setShowForm(false);
   };
 
+  const handleTabletTabChange = (tab: Tab) => {
+    sfx.click();
+    setTabletTab(tab);
+  };
+
+  // ── Toaster options (shared) ───────────────────────────────────────────────
+  const toasterStyle = { fontFamily: '"DM Sans", system-ui, sans-serif', borderRadius: "14px", fontSize: "14px" };
+
   // ── Tablet layout ──────────────────────────────────────────────────────────
 
   if (isTablet) {
-    const handleTabletTabChange = (tab: Tab) => {
-      setTabletTab(tab);
-    };
-
     const renderTabletMainPanel = () => {
       switch (tabletTab) {
         case "home":
-          return (
-            <HomeTab
-              contacts={contacts}
-              isTablet={true}
-              onSelect={handleSelectContact}
-            />
-          );
+          return <HomeTab contacts={contacts} isTablet={true} onSelect={handleSelectContact} />;
         case "search":
-          return (
-            <SearchTab
-              contacts={contacts}
-              isTablet={true}
-              onSelect={handleSelectContact}
-            />
-          );
+          return <SearchTab contacts={contacts} isTablet={true} onSelect={handleSelectContact} />;
         case "actions":
           return (
             <ActionsTab
@@ -277,19 +307,18 @@ export default function App() {
               onViewContact={handleSelectContact}
             />
           );
+        case "settings":
+          return <SettingsTab settings={settings} isTablet={true} onChange={updateSettings} />;
       }
     };
 
     return (
-      <div
-        className="flex overflow-hidden bg-[#f8f5f5]"
-        style={{ width: "100vw", height: "100vh", fontFamily: '"DM Sans", system-ui, sans-serif' }}
-      >
+      <div className="flex overflow-hidden" style={{ width: "100vw", height: "100vh", ...a11yStyle }}>
         {/* Column 1: Side nav */}
         <SideNav active={tabletTab} onChange={handleTabletTabChange} />
 
-        {/* Column 2: Tab content panel */}
-        <div className="w-[290px] flex-shrink-0 border-r border-[rgba(184,33,58,0.1)] flex flex-col overflow-hidden">
+        {/* Column 2: Tab panel */}
+        <div className="w-[290px] flex-shrink-0 border-r border-[rgba(184,33,58,0.1)] flex flex-col overflow-hidden bg-[#f8f5f5]">
           {renderTabletMainPanel()}
         </div>
 
@@ -314,10 +343,7 @@ export default function App() {
           )}
         </div>
 
-        <Toaster
-          position="top-right"
-          toastOptions={{ style: { fontFamily: '"DM Sans", system-ui, sans-serif', borderRadius: "14px", fontSize: "14px" } }}
-        />
+        <Toaster position="top-right" toastOptions={{ style: toasterStyle }} />
         {deleteTarget && (
           <ConfirmDialog
             title="Delete Contact"
@@ -325,7 +351,7 @@ export default function App() {
             confirmLabel="Delete"
             cancelLabel="Cancel"
             onConfirm={handleDeleteConfirm}
-            onCancel={() => setDeleteTarget(null)}
+            onCancel={() => { sfx.click(); setDeleteTarget(null); }}
           />
         )}
         <style>{`.scrollbar-hide{scrollbar-width:none}.scrollbar-hide::-webkit-scrollbar{display:none}`}</style>
@@ -335,21 +361,12 @@ export default function App() {
 
   // ── Mobile layout ──────────────────────────────────────────────────────────
 
-  // Determine what to show in the content area
   const renderMobileContent = () => {
-    // Form takes full priority
     if (showForm) {
       return (
-        <ContactForm
-          contact={formContact}
-          isTablet={false}
-          onSave={handleSave}
-          onCancel={handleCancelForm}
-        />
+        <ContactForm contact={formContact} isTablet={false} onSave={handleSave} onCancel={handleCancelForm} />
       );
     }
-
-    // Detail overlay over tab content
     if (showDetail && selectedContact) {
       return (
         <ContactDetail
@@ -357,27 +374,15 @@ export default function App() {
           isTablet={false}
           onEdit={handleEditContact}
           onDelete={handleDeleteRequest}
-          onBack={() => setShowDetail(false)}
+          onBack={() => { sfx.click(); setShowDetail(false); }}
         />
       );
     }
-
-    // Tab content
     switch (mobileTab) {
       case "home":
-        return (
-          <HomeTab
-            contacts={contacts}
-            onSelect={handleSelectContact}
-          />
-        );
+        return <HomeTab contacts={contacts} onSelect={handleSelectContact} />;
       case "search":
-        return (
-          <SearchTab
-            contacts={contacts}
-            onSelect={handleSelectContact}
-          />
-        );
+        return <SearchTab contacts={contacts} onSelect={handleSelectContact} />;
       case "actions":
         return (
           <ActionsTab
@@ -388,6 +393,8 @@ export default function App() {
             onViewContact={handleSelectContact}
           />
         );
+      case "settings":
+        return <SettingsTab settings={settings} onChange={updateSettings} />;
     }
   };
 
@@ -398,31 +405,16 @@ export default function App() {
         style={{
           width: "min(100vw, 390px)",
           height: "min(100vh, 844px)",
-          fontFamily: '"DM Sans", system-ui, sans-serif',
           borderRadius: "min(2.5rem, 0px)",
           boxShadow: "0 32px 80px rgba(26,10,13,0.25), 0 8px 24px rgba(26,10,13,0.12)",
+          ...a11yStyle,
         }}
       >
-        {/* Content area */}
-        <div className="flex-1 overflow-hidden">
-          {renderMobileContent()}
-        </div>
-
-        {/* Bottom nav — always visible */}
+        <div className="flex-1 overflow-hidden">{renderMobileContent()}</div>
         <BottomNav active={mobileTab} onChange={handleTabChange} />
       </div>
 
-      <Toaster
-        position="top-center"
-        toastOptions={{
-          style: {
-            fontFamily: '"DM Sans", system-ui, sans-serif',
-            borderRadius: "14px",
-            fontSize: "14px",
-            maxWidth: "340px",
-          },
-        }}
-      />
+      <Toaster position="top-center" toastOptions={{ style: { ...toasterStyle, maxWidth: "340px" } }} />
       {deleteTarget && (
         <ConfirmDialog
           title="Delete Contact"
@@ -430,7 +422,7 @@ export default function App() {
           confirmLabel="Delete"
           cancelLabel="Cancel"
           onConfirm={handleDeleteConfirm}
-          onCancel={() => setDeleteTarget(null)}
+          onCancel={() => { sfx.click(); setDeleteTarget(null); }}
         />
       )}
 
